@@ -1,16 +1,10 @@
-import type { FaceResult, Human } from "@vladmandic/human";
+import type { Human } from "@vladmandic/human";
 
 import type { FaceRecord, PhotoEntry, PhotoRecord, PhotoDirectoryHandle } from "@/lib/photo-types";
 import { saveFaceThumbnail } from "@/lib/sorted-storage";
 
 const MAX_IMAGE_EDGE = 1800;
 const MAX_FACES_PER_PHOTO = 100;
-
-type TiffDecoder = {
-  decode(data: ArrayBuffer): Array<Record<string, unknown>>;
-  decodeImage(data: ArrayBuffer, ifd: Record<string, unknown>): void;
-  toRGBA8(ifd: Record<string, unknown>): Uint8Array;
-};
 
 export interface PhotoScanResult {
   record: PhotoRecord;
@@ -82,7 +76,7 @@ export class OfflineFaceScanner {
     const metadata = await readPhotoMetadata(file);
     const faces: FaceRecord[] = [];
 
-    for (const detectedFace of detected.face as FaceResult[]) {
+    for (const detectedFace of detected.face) {
       const [x, y, width, height] = detectedFace.box;
       const boundedX = Math.max(0, x);
       const boundedY = Math.max(0, y);
@@ -160,8 +154,7 @@ async function decodeForScan(file: File): Promise<HTMLCanvasElement> {
 
 async function decodeTiff(file: File): Promise<ImageBitmap> {
   const data = await file.arrayBuffer();
-  const module = (await import("utif")) as unknown as TiffDecoder & { default?: TiffDecoder };
-  const decoder = module.default ?? module;
+  const decoder = await import("utif");
   const pages = decoder.decode(data);
   const page = pages[0];
   if (!page) throw new Error("This TIFF photo could not be opened.");

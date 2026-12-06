@@ -70,8 +70,9 @@ export function listingFromInputFiles(rootName: string, inputFiles: FileList | F
   const files: PhotoEntry[] = [];
   const folders = new Set<string>([rootName]);
 
-  for (const file of Array.from(inputFiles)) {
-    const relativePath = "webkitRelativePath" in file ? file.webkitRelativePath : file.name;
+  const selectedFiles: File[] = Array.isArray(inputFiles) ? inputFiles : Array.from(inputFiles);
+  for (const file of selectedFiles) {
+    const relativePath = file.webkitRelativePath || file.name;
     const path = relativePath.replaceAll("\\", "/");
     if (!isSupportedImage(file.name)) continue;
     const segments = path.split("/");

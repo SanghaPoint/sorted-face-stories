@@ -1,0 +1,4 @@
+- [x] Repair photo reading and face grouping type issues.
+- [x] Finish the offline folder import, resumable scan, and group review screen.
+- [x] Apply only reviewed single-family moves; save a move log and support Undo last Apply.
+- [ ] Confirm the latest preview type-check after the final fixes (latest available check is stale; credits ran out).

@@ -6,6 +6,7 @@ export interface PhotoFileHandle {
     write(data: Blob | ArrayBuffer | string): Promise<void>;
     close(): Promise<void>;
   }>;
+  move?(destination: PhotoDirectoryHandle, name?: string): Promise<void>;
 }
 
 export interface PhotoDirectoryHandle {
@@ -14,6 +15,7 @@ export interface PhotoDirectoryHandle {
   entries(): AsyncIterable<[string, PhotoDirectoryHandle | PhotoFileHandle]>;
   getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<PhotoDirectoryHandle>;
   getFileHandle(name: string, options?: { create?: boolean }): Promise<PhotoFileHandle>;
+  removeEntry?(name: string): Promise<void>;
   queryPermission?(descriptor: { mode: "read" | "readwrite" }): Promise<PermissionState>;
   requestPermission?(descriptor: { mode: "read" | "readwrite" }): Promise<PermissionState>;
 }
@@ -57,6 +59,7 @@ export interface PersonGroup {
   thumbnailPath?: string;
   named: boolean;
   unclear?: boolean;
+  familyName?: string;
 }
 
 export interface EventCatalog {

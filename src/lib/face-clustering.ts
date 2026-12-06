@@ -76,7 +76,7 @@ export function clusterFaces(faces: FaceRecord[], previousGroups: PersonGroup[] 
   clusters.sort((left, right) => right.faces.length - left.faces.length);
   const groupedFaces: FaceRecord[] = [];
   const claimedPreviousGroups = new Set<string>();
-  const groups = clusters.map((cluster, index) => {
+  const groups: PersonGroup[] = clusters.map((cluster, index) => {
     const faceIds = new Set(cluster.faces.map((face) => face.id));
     const previousGroup = previousGroups
       .filter((group) => group.named && !claimedPreviousGroups.has(group.id))
@@ -96,8 +96,9 @@ export function clusterFaces(faces: FaceRecord[], previousGroups: PersonGroup[] 
       id,
       name: preservedGroup?.name ?? `Person ${index + 1}`,
       faceIds: cluster.faces.map((face) => face.id),
-      thumbnailPath: cluster.faces[0]?.thumbnailPath,
+      ...(cluster.faces[0]?.thumbnailPath && { thumbnailPath: cluster.faces[0].thumbnailPath }),
       named: preservedGroup !== undefined,
+      ...(preservedGroup?.familyName && { familyName: preservedGroup.familyName }),
     } satisfies PersonGroup;
   });
 
@@ -110,7 +111,7 @@ export function clusterFaces(faces: FaceRecord[], previousGroups: PersonGroup[] 
       id: "unclear",
       name: "Unclear",
       faceIds: unclearFaces.map((face) => face.id),
-      thumbnailPath: unclearFaces[0]?.thumbnailPath,
+      ...(unclearFaces[0]?.thumbnailPath && { thumbnailPath: unclearFaces[0].thumbnailPath }),
       named: false,
       unclear: true,
     });

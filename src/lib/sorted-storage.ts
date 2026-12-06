@@ -36,6 +36,20 @@ async function cacheValue<T>(key: string, value?: T): Promise<T | undefined> {
   }
 }
 
+async function removeCachedValue(key: string): Promise<void> {
+  const database = await openDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(CACHE_STORE, "readwrite");
+      const request = transaction.objectStore(CACHE_STORE).delete(key);
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error ?? new Error("Could not update the local cache."));
+    });
+  } finally {
+    database.close();
+  }
+}
+
 export async function rememberEventRoot(root: PhotoDirectoryHandle): Promise<void> {
   await cacheValue(ROOT_KEY, root);
 }
@@ -91,6 +105,24 @@ export async function savePhotoRecord(
   await writable.close();
 }
 
+export async function removePhotoRecord(
+  path: string,
+  root?: PhotoDirectoryHandle,
+  eventName?: string,
+): Promise<void> {
+  const eventKey = eventName ?? root?.name ?? "browser-cache";
+  await removeCachedValue(`${PHOTO_KEY_PREFIX}${eventKey}:${path}`);
+  if (!root) return;
+  try {
+    const folder = await sortedDirectory(root);
+    const records = await folder.getDirectoryHandle("photos");
+    const filename = `${pathKey(path)}.json`;
+    if (records.removeEntry) await records.removeEntry(filename);
+  } catch (error) {
+    if (!isMissingEntry(error)) throw error;
+  }
+}
+
 export async function saveFaceThumbnail(
   face: FaceRecord,
   blob: Blob,
@@ -129,6 +161,10 @@ function pathKey(path: string): string {
     hash = Math.imul(hash ^ path.charCodeAt(index), 16777619);
   }
   return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+function isMissingEntry(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "name" in error && error.name === "NotFoundError";
 }
 
 async function loadCachedPhotoRecords(eventName?: string): Promise<PhotoRecord[]> {

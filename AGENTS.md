@@ -32,3 +32,4 @@ use the editor.
 ## Sorted architecture
 - Keep photo discovery and face analysis in the browser with bundled local models; this keeps all image data on the user's device and allows the same interface to run in an offline desktop shell.
 - Store event metadata and face thumbnails in the event folder's hidden `.Sorted` directory, while using IndexedDB only as a rebuildable performance cache.
+- Keep physical folder moves in the browser and persist move batches in `.Sorted`; this keeps Apply and Undo local and recoverable.
