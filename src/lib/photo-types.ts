@@ -13,6 +13,7 @@ export interface PhotoDirectoryHandle {
   readonly kind: "directory";
   readonly name: string;
   entries(): AsyncIterable<[string, PhotoDirectoryHandle | PhotoFileHandle]>;
+  isSameEntry?(other: PhotoDirectoryHandle): Promise<boolean>;
   getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<PhotoDirectoryHandle>;
   getFileHandle(name: string, options?: { create?: boolean }): Promise<PhotoFileHandle>;
   removeEntry?(name: string): Promise<void>;
@@ -81,4 +82,12 @@ export interface DirectoryListing {
   rootName: string;
   folderCount: number;
   files: PhotoEntry[];
+  unreadableFolders: string[];
+}
+
+export interface DirectoryListingProgress {
+  filesFound: number;
+  folderCount: number;
+  visitedEntries: number;
+  currentPath: string;
 }

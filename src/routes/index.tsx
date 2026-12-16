@@ -25,7 +25,7 @@ import { collectPhotoFiles } from "@/lib/photo-files";
 import { isValidFamilyFolderName, planFamilyMoves } from "@/lib/photo-move-planner";
 import { applyMoveBatch, readMoveHistory, undoLastApply, type MoveBatch } from "@/lib/photo-moves";
 import { OfflineFaceScanner } from "@/lib/face-scanner";
-import type { DirectoryListing, EventCatalog, FaceRecord, PersonGroup, PhotoDirectoryHandle, PhotoRecord } from "@/lib/photo-types";
+import type { DirectoryListing, DirectoryListingProgress, EventCatalog, FaceRecord, PersonGroup, PhotoDirectoryHandle, PhotoRecord } from "@/lib/photo-types";
 import {
   getFaceThumbnail,
   getRememberedEventRoot,
@@ -35,6 +35,7 @@ import {
   saveCatalog,
   savePhotoRecord,
 } from "@/lib/sorted-storage";
+import { estimateRemainingSeconds, updateScanPause, type ScanSessionTiming } from "@/lib/scan-progress";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -63,7 +64,8 @@ function SortedHome() {
   const [scanning, setScanning] = useState(false);
   const [paused, setPaused] = useState(false);
   const [working, setWorking] = useState(false);
-  const [scanSession, setScanSession] = useState<{ startedAt: number; initialCount: number }>();
+  const [scanSession, setScanSession] = useState<ScanSessionTiming>();
+  const [listingProgress, setListingProgress] = useState<DirectoryListingProgress>();
   const [currentPhoto, setCurrentPhoto] = useState("");
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now());
@@ -87,8 +89,9 @@ function SortedHome() {
         if (loadedCatalog) setCatalog(loadedCatalog);
         setMoveHistory(history);
         if (permission === "granted") {
-          const found = await collectPhotoFiles(remembered);
+          const found = await collectPhotoFiles(remembered, setListingProgress);
           if (cancelled) return;
+          setListingProgress(undefined);
           setListing(found);
           setHasFolderPermission(true);
           setCatalog((current) => {
@@ -104,7 +107,10 @@ function SortedHome() {
           });
         }
       } catch (reason) {
-        if (!cancelled) setError(errorMessage(reason, "The last event folder could not be reopened."));
+        if (!cancelled) {
+          setListingProgress(undefined);
+          setError(errorMessage(reason, "The last event folder could not be reopened."));
+        }
       }
     })();
     return () => {
@@ -137,10 +143,17 @@ function SortedHome() {
   const doneCount = listing ? Math.min(listing.files.length, catalog?.photos.length ?? 0) : 0;
   const progressValue = listing?.files.length ? (doneCount / listing.files.length) * 100 : 0;
   const sessionPhotos = scanSession && catalog ? Math.max(0, catalog.photos.length - scanSession.initialCount) : 0;
-  const remainingLabel = scanning && scanSession && sessionPhotos > 0
-    ? formatDuration(((now - scanSession.startedAt) / sessionPhotos) * pendingCount)
+  const estimatedSeconds = scanSession && catalog
+    ? estimateRemainingSeconds(scanSession, catalog.photos.length, pendingCount, now)
+    : undefined;
+  const remainingLabel = scanning
+    ? paused
+      ? "Paused"
+      : estimatedSeconds === undefined
+        ? "Calculating"
+        : formatDuration(estimatedSeconds)
     : pendingCount > 0
-      ? "Calculating"
+      ? "Ready"
       : "Complete";
   const unreadablePhotos = useMemo(
     () => (catalog?.photos ?? []).filter((photo) => photo.status === "unreadable"),
@@ -194,8 +207,9 @@ function SortedHome() {
     setWorking(true);
     try {
       const selectedRoot = await picker({ mode: "readwrite" });
-      const [found, savedCatalog, history] = await Promise.all([
-        collectPhotoFiles(selectedRoot),
+      setListingProgress({ filesFound: 0, folderCount: 1, visitedEntries: 0, currentPath: selectedRoot.name });
+      const found = await collectPhotoFiles(selectedRoot, setListingProgress);
+      const [savedCatalog, history] = await Promise.all([
         loadCatalog(selectedRoot),
         readMoveHistory(selectedRoot),
       ]);
@@ -221,6 +235,7 @@ function SortedHome() {
       setError(errorMessage(reason, "The event folder could not be opened."));
     } finally {
       setWorking(false);
+      setListingProgress(undefined);
     }
   }
 
@@ -234,7 +249,7 @@ function SortedHome() {
     setScanning(true);
     setPaused(false);
     pauseRequested.current = false;
-    setScanSession({ startedAt: Date.now(), initialCount: catalog.photos.length });
+    setScanSession({ startedAt: Date.now(), initialCount: catalog.photos.length, pausedMs: 0 });
     setCurrentPhoto("");
     try {
       if (!scannerRef.current) scannerRef.current = new OfflineFaceScanner();
@@ -308,6 +323,7 @@ function SortedHome() {
   function togglePause() {
     const nextPaused = !paused;
     pauseRequested.current = nextPaused;
+    setScanSession((current) => current ? updateScanPause(current, nextPaused, Date.now()) : current);
     setPaused(nextPaused);
   }
 
@@ -438,6 +454,19 @@ function SortedHome() {
           </div>
         </header>
 
+      {listingProgress && (
+        <div role="status" aria-live="polite" className="flex items-start gap-3 border-b bg-primary/5 px-5 py-3 text-sm sm:px-8">
+          <LoaderCircle className="mt-0.5 size-4 shrink-0 animate-spin text-primary" aria-hidden="true" />
+          <div>
+            <p className="font-medium">Finding photos in your event folder</p>
+            <p className="text-muted-foreground">
+              {listingProgress.filesFound.toLocaleString()} photos found in {listingProgress.folderCount.toLocaleString()} folders
+              <span className="hidden sm:inline"> · Checking {listingProgress.currentPath}</span>
+            </p>
+          </div>
+        </div>
+      )}
+
         <div className="mx-auto max-w-screen-2xl px-5 py-7 sm:px-8">
           {error && (
             <div role="alert" className="mb-6 flex items-start gap-3 border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm">
@@ -483,7 +512,8 @@ function SortedHome() {
                   <p className="text-xs font-medium uppercase text-muted-foreground">Event folder</p>
                   <h1 className="mt-1 break-words text-2xl font-semibold">{root.name}</h1>
                   <p className="mt-2 text-sm text-muted-foreground">
-                    {listing.folderCount} folders <span aria-hidden="true">·</span> {formatBytes(totalBytes)}
+                    {listing.files.length.toLocaleString()} photos in {listing.folderCount.toLocaleString()} folders
+                    <span aria-hidden="true"> · </span>{formatBytes(totalBytes)}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -523,12 +553,22 @@ function SortedHome() {
                       {scanning ? <LoaderCircle className="size-4 animate-spin text-primary" aria-hidden="true" /> : <Check className="size-4 text-primary" aria-hidden="true" />}
                       <span className="truncate font-medium">{scanning ? currentPhoto || "Preparing scan" : pendingCount ? "Ready to scan" : "Scan complete"}</span>
                     </div>
-                    <span className="flex items-center gap-2 text-muted-foreground">
+                    <span className="flex items-center gap-2 text-muted-foreground" aria-live="polite">
                       <Clock3 className="size-4" aria-hidden="true" />
                       {remainingLabel}
                     </span>
                   </div>
-                  <progress className="mt-3 h-1.5 w-full accent-primary" value={progressValue} max={100} aria-label="Scan progress" />
+                  <div className="mt-3 flex items-center justify-between gap-3 text-xs text-muted-foreground">
+                    <span>{doneCount.toLocaleString()} of {listing.files.length.toLocaleString()} photos</span>
+                    <span>{Math.round(progressValue)}%</span>
+                  </div>
+                  <progress
+                    className="mt-2 h-1.5 w-full accent-primary"
+                    value={progressValue}
+                    max={100}
+                    aria-label="Scan progress"
+                    aria-valuetext={`${doneCount} of ${listing.files.length} photos scanned`}
+                  />
                 </div>
               </section>
 
@@ -606,6 +646,25 @@ function SortedHome() {
                       </li>
                     ))}
                   </ul>
+                </section>
+              )}
+              {listing.unreadableFolders.length > 0 && (
+                <section className="mt-5 border-t pt-5" aria-labelledby="unreadable-folders-title">
+                  <div className="flex items-center gap-2">
+                    <CircleAlert className="size-4 text-muted-foreground" aria-hidden="true" />
+                    <h2 id="unreadable-folders-title" className="font-semibold">Folders that could not be read</h2>
+                    <span className="text-sm text-muted-foreground">{listing.unreadableFolders.length}</span>
+                  </div>
+                  <ul className="mt-3 divide-y text-sm">
+                    {listing.unreadableFolders.slice(0, 5).map((path) => (
+                      <li key={path} className="break-all py-2">{path}</li>
+                    ))}
+                  </ul>
+                  {listing.unreadableFolders.length > 5 && (
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      And {listing.unreadableFolders.length - 5} more folders.
+                    </p>
+                  )}
                 </section>
               )}
             </>

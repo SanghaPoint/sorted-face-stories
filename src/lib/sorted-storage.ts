@@ -51,6 +51,8 @@ async function removeCachedValue(key: string): Promise<void> {
 }
 
 export async function rememberEventRoot(root: PhotoDirectoryHandle): Promise<void> {
+  const previous = await getRememberedEventRoot();
+  if (!(await isSameEventRoot(root, previous))) await clearEventCache();
   await cacheValue(ROOT_KEY, root);
 }
 
@@ -58,13 +60,45 @@ export async function getRememberedEventRoot(): Promise<PhotoDirectoryHandle | u
   return cacheValue<PhotoDirectoryHandle>(ROOT_KEY);
 }
 
+export async function isSameEventRoot(
+  root: PhotoDirectoryHandle | undefined,
+  remembered: PhotoDirectoryHandle | undefined,
+): Promise<boolean> {
+  if (!root || !remembered) return false;
+  if (root === remembered) return true;
+  try {
+    return (await root.isSameEntry?.(remembered)) ?? false;
+  } catch {
+    return false;
+  }
+}
+
+async function clearEventCache(): Promise<void> {
+  const database = await openDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(CACHE_STORE, "readwrite");
+      transaction.objectStore(CACHE_STORE).clear();
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error("Could not reset the local cache."));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Could not reset the local cache."));
+    });
+  } finally {
+    database.close();
+  }
+}
+
 async function sortedDirectory(root: PhotoDirectoryHandle): Promise<PhotoDirectoryHandle> {
   return root.getDirectoryHandle(".Sorted", { create: true });
 }
 
 export async function loadCatalog(root?: PhotoDirectoryHandle): Promise<EventCatalog | undefined> {
-  const cached = await cacheValue<EventCatalog>(CATALOG_KEY);
-  const cachedPhotos = await loadCachedPhotoRecords(root?.name ?? cached?.rootName);
+  const remembered = root ? await getRememberedEventRoot() : undefined;
+  const cacheMatchesRoot = root ? await isSameEventRoot(root, remembered) : true;
+  const cached = cacheMatchesRoot ? await cacheValue<EventCatalog>(CATALOG_KEY) : undefined;
+  const cachedPhotos = cacheMatchesRoot
+    ? await loadCachedPhotoRecords(root?.name ?? cached?.rootName)
+    : [];
   if (!root) return mergePhotoRecords(cached, cachedPhotos);
   try {
     const folder = await sortedDirectory(root);
@@ -74,7 +108,7 @@ export async function loadCatalog(root?: PhotoDirectoryHandle): Promise<EventCat
     const diskPhotos = await loadDiskPhotoRecords(folder);
     return mergePhotoRecords(diskCatalog, [...cachedPhotos, ...diskPhotos]);
   } catch {
-    return mergePhotoRecords(cached, cachedPhotos);
+    return cacheMatchesRoot ? mergePhotoRecords(cached, cachedPhotos) : undefined;
   }
 }
 
